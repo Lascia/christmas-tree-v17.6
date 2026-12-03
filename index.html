@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+<meta name="theme-color" content="#02121a" />
+<meta name="description" content="Christmas Tree v17.6 · 一棵会发光、会下雪的圣诞树" />
+<title>Merry Christmas · Christmas Tree v17.6</title>
+<style>
+:root{ color-scheme: dark; --accent:#7ef0bd; }
+*{ margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html,body{ height:100%; overflow:hidden; background:#01050a; }
+body{
+  font-family:"Songti SC","Noto Serif SC","Source Han Serif SC",Georgia,"Times New Roman",serif;
+  color:#eafff6;
+}
+#scene{ position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:grab; }
+#scene:active{ cursor:grabbing; }
+
+.vignette{
+  position:fixed; inset:0; pointer-events:none; z-index:1;
+  background:radial-gradient(120% 90% at 50% 42%, rgba(0,0,0,0) 34%, rgba(0,0,0,.42) 72%, rgba(0,0,0,.86) 100%);
+}
+
+.tools{
+  position:fixed; top:calc(14px + env(safe-area-inset-top)); right:14px;
+  display:flex; flex-direction:column; gap:10px; z-index:6;
+}
+.tool{
+  width:42px; height:42px; border-radius:50%;
+  border:1px solid rgba(255,255,255,.14);
+  background:rgba(8,26,30,.48);
+  backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+  color:#dff9ee; font-size:17px; line-height:1;
+  display:flex; align-items:center; justify-content:center;
+  cursor:pointer; transition:transform .2s, box-shadow .3s, color .3s, border-color .3s;
+}
+.tool:active{ transform:scale(.9); }
+.tool.on{
+  color:#ffe9a8; border-color:rgba(255,214,120,.5);
+  box-shadow:0 0 18px rgba(255,205,110,.32), inset 0 0 12px rgba(255,205,110,.12);
+}
+
+.hint{
+  position:fixed; left:50%; bottom:calc(158px + env(safe-area-inset-bottom));
+  transform:translateX(-50%);
+  font-size:11px; letter-spacing:.24em; color:rgba(218,255,240,.46);
+  white-space:nowrap; pointer-events:none; z-index:5;
+  transition:opacity 1.4s ease;
+}
+.hint.gone{ opacity:0; }
+
+footer{
+  position:fixed; left:0; right:0; bottom:calc(18px + env(safe-area-inset-bottom));
+  text-align:center; pointer-events:none; z-index:5;
+}
+.countdown{
+  font-family:ui-monospace,SFMono-Regular,"PingFang SC",sans-serif;
+  font-size:11px; letter-spacing:.26em; color:rgba(186,240,224,.6);
+  margin-bottom:11px;
+}
+h1{
+  font-size:clamp(28px, 7.2vw, 52px);
+  font-weight:600; letter-spacing:.11em; line-height:1.1;
+  background:linear-gradient(180deg,#fffbe6 0%,#ffe6a0 36%,#ffc65e 62%,#fff2c9 100%);
+  -webkit-background-clip:text; background-clip:text;
+  -webkit-text-fill-color:transparent; color:transparent;
+  filter:drop-shadow(0 0 22px rgba(255,200,100,.35));
+}
+.sub{ margin-top:11px; font-size:13px; letter-spacing:.22em; color:rgba(232,255,246,.62); }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div class="vignette"></div>
+
+<div class="tools">
+  <button class="tool" id="btnTheme" aria-label="切换配色" title="切换配色"><span>✧</span></button>
+  <button class="tool" id="btnMusic" aria-label="播放音乐" title="播放音乐"><span>♪</span></button>
+</div>
+
+<div class="hint" id="hint">拖动旋转 · 点击许愿</div>
+
+<footer>
+  <div class="countdown" id="countdown">…</div>
+  <h1>Merry Christmas</h1>
+  <div class="sub">愿你的冬天，有光也有暖</div>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ==========================================================
+     0. 基础常量与调色板
+     ========================================================== */
+  var cvs = document.getElementById('scene');
+  var ctx = cvs.getContext('2d');
+  var FOCAL = 1000;
+  var TREE_H = 440;
+  var TREE_R = 132;
+
+  var PALETTES = [
+    {
+      name: '极光绿',
+      tree: ['#0a3a2a', '#12684a', '#1f9c6d', '#4fe0a6', '#c4ffe4'],
+      light: ['#ffd36e', '#ff7a7a', '#5cd8ff', '#f6f0ff', '#ff92d9'],
+      star: '#fff5cc',
+      bg: ['#02121a', '#07302b'],
+      accent: '#7ef0bd'
+    },
+    {
+      name: '玫瑰雪',
+      tree: ['#2b0d1f', '#5b1b3f', '#9b2a63', '#e0559a', '#ffd2e8'],
+      light: ['#ffe08a', '#ff9bb5', '#c6a6ff', '#fff1f7', '#7fe6ff'],
+      star: '#fff0f8',
+      bg: ['#160412', '#3a0f29'],
+      accent: '#ff92c4'
+    },
+    {
+      name: '冰蓝',
+      tree: ['#08192e', '#0f3355', '#1a6a99', '#48bde9', '#d8f7ff'],
+      light: ['#ffd98a', '#7ff0ff', '#ffffff', '#9fb8ff', '#ff9fdc'],
+      star: '#eafcff',
+      bg: ['#020a14', '#08243c'],
+      accent: '#71d8f5'
+    }
+  ];
+
+  var pi = 0;
+  var palette = PALETTES[0];
+
+  var W = 0, H = 0, DPR = 1, CX = 0, CY = 0, SCALE = 1, bgGrad = null;
+  var rotY = 0.75, pitch = -0.07;
+  var dragging = false, lastPtrX = 0, lastPtrY = 0, dragMove = 0, dragStart = 0;
+  var scenePoints = [], treeParticles = [], lights = [], snow = [], stars = [], bursts = [];
+  var glowBoost = 0;
+  var lastT = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+  /* ==========================================================
+     1. 发光精灵
+     ========================================================== */
+  var spriteCache = {};
+  var SPR = 96;
+
+  function hexA(hex, a) {
+    var n = parseInt(hex.slice(1), 16);
+    var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
+  }
+
+  function getSprite(color) {
+    if (spriteCache[color]) return spriteCache[color];
+    var cv = document.createElement('canvas');
+    cv.width = SPR;
+    cv.height = SPR;
+    var g = cv.getContext('2d');
+    var grd = g.createRadialGradient(SPR / 2, SPR / 2, 0, SPR / 2, SPR / 2, SPR / 2);
+    grd.addColorStop(0, 'rgba(255,255,255,0.98)');
+    grd.addColorStop(0.16, hexA(color, 0.92));
+    grd.addColorStop(0.42, hexA(color, 0.42));
+    grd.addColorStop(0.74, hexA(color, 0.09));
+    grd.addColorStop(1, hexA(color, 0));
+    g.fillStyle = grd;
+    g.beginPath();
+    g.arc(SPR / 2, SPR / 2, SPR / 2, 0, Math.PI * 2);
+    g.fill();
+    spriteCache[color] = cv;
+    return cv;
+  }
+
+  /* ==========================================================
+     2. 尺寸与背景
+     ========================================================== */
+  function makeBg() {
+    bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.36, 0, W * 0.5, H * 0.44, Math.max(W, H) * 0.82);
+    bgGrad.addColorStop(0, palette.bg[1]);
+    bgGrad.addColorStop(0.5, palette.bg[0]);
+    bgGrad.addColorStop(1, '#01040a');
+  }
+
+  function buildStars() {
+    stars = [];
+    var n = Math.round((W * H) / 9000);
+    n = Math.max(60, Math.min(200, n));
+    for (var i = 0; i < n; i++) {
+      stars.push({
+        x: Math.random() * W,
+        y: Math.random() * H * 0.92,
+        r: Math.random() < 0.15 ? 1.6 : 1,
+        p: Math.random() * Math.PI * 2,
+        s: 0.6 + Math.random() * 2.2,
+        b: 0.25 + Math.random() * 0.75
+      });
+    }
+  }
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    cvs.width = Math.floor(W * DPR);
+    cvs.height = Math.floor(H * DPR);
+    cvs.style.width = W + 'px';
+    cvs.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    CX = W / 2;
+    CY = H * 0.43;
+    SCALE = Math.min((W * 0.86) / 268, (H * 0.68) / 440);
+    makeBg();
+    buildStars();
+  }
+
+  /* ==========================================================
+     3. 圣诞树：螺旋枝条 + 体积填充 + 彩灯
+     ========================================================== */
+  function buildTree() {
+    treeParticles = [];
+
+    var strands = 8;
+    var per = 202;
+    var layers = 6;
+    for (var s = 0; s < strands; s++) {
+      for (var k = 0; k < per; k++) {
+        var t = k / (per - 1);
+        /* 分层：每层底部半径更宽，层顶收窄，形成松树层叠轮廓 */
+        var lf = t * layers - Math.floor(t * layers);
+        var flare = 0.80 + 0.22 * (1 - lf);
+        var r = TREE_R * Math.pow(1 - t, 1.12) * flare * (0.97 + Math.random() * 0.06);
+        var ang = s * (Math.PI * 2 / strands) + t * Math.PI * 2 * 3.4 + lf * 0.5;
+        var ci = Math.floor(t * 4.2 + Math.random() * 0.9);
+        if (ci < 0) ci = 0;
+        if (ci > 4) ci = 4;
+        treeParticles.push({
+          x: Math.cos(ang) * r,
+          y: -TREE_H / 2 + t * TREE_H + (Math.random() - 0.5) * 5,
+          z: Math.sin(ang) * r,
+          size: 1.2 + Math.random() * 1.9,
+          color: palette.tree[ci],
+          tw: Math.random() * Math.PI * 2,
+          sp: 0.5 + Math.random() * 1.6,
+          b: 0.58 + Math.random() * 0.42,
+          isLight: false
+        });
+      }
+    }
+
+    /* 内部体积，让树不至于空心 */
+    for (var i = 0; i < 380; i++) {
+      var t2 = Math.random();
+      var r2 = TREE_R * Math.pow(1 - t2, 1.1) * Math.pow(Math.random(), 0.62);
+      var a2 = Math.random() * Math.PI * 2;
+      var ci2 = Math.floor(t2 * 3.6);
+      if (ci2 < 0) ci2 = 0;
+      if (ci2 > 4) ci2 = 4;
+      treeParticles.push({
+        x: Math.cos(a2) * r2,
+        y: -TREE_H / 2 + t2 * TREE_H,
+        z: Math.sin(a2) * r2,
+        size: 1.0 + Math.random() * 1.3,
+        color: palette.tree[ci2],
+        tw: Math.random() * Math.PI * 2,
+        sp: 0.4 + Math.random() * 1.2,
+        b: 0.4 + Math.random() * 0.4,
+        isLight: false
+      });
+    }
+  }
+
+  function buildLights() {
+    lights = [];
+    var n = 46;
+    for (var i = 0; i < n; i++) {
+      var t = (i + 0.5) / n;
+      var r = TREE_R * Math.pow(1 - t, 1.15) * 1.07;
+      var ang = t * Math.PI * 2 * 3.15 + Math.random() * 0.3;
+      lights.push({
+        x: Math.cos(ang) * r,
+        y: -TREE_H / 2 + t * TREE_H,
+        z: Math.sin(ang) * r,
+        size: 3 + Math.random() * 2.2,
+        color: palette.light[i % palette.light.length],
+        tw: Math.random() * Math.PI * 2,
+        sp: 1.4 + Math.random() * 1.6,
+        b: 1,
+        isLight: true
+      });
+    }
+  }
+
+  function buildSnow() {
+    snow = [];
+    for (var i = 0; i < 170; i++) {
+      snow.push({
+        x: (Math.random() - 0.5) * 1150,
+        y: (Math.random() - 0.5) * 1300,
+        z: (Math.random() - 0.5) * 560,
+        size: 0.6 + Math.random() * 1.9,
+        vy: 55 + Math.random() * 115,
+        sw: Math.random() * Math.PI * 2,
+        amp: 6 + Math.random() * 18
+      });
+    }
+  }
+
+  function rebuildAllPoints() {
+    scenePoints = treeParticles.concat(lights);
+  }
+
+  /* ==========================================================
+     4. 绘制：星芒
+     ========================================================== */
+  function drawStar(x, y, size, tSec) {
+    var pulse = 0.86 + 0.14 * Math.sin(tSec * 2.3);
+    var d = size * 8.2 * pulse;
+    ctx.globalAlpha = 0.95;
+    ctx.drawImage(getSprite(palette.star), x - d / 2, y - d / 2, d, d);
+
+    ctx.save();
+    ctx.translate(x, y);
+    for (var i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 4);
+      var len = size * (i % 2 === 0 ? 8.6 : 5.4) * pulse;
+      var g = ctx.createLinearGradient(0, 0, 0, -len);
+      g.addColorStop(0, 'rgba(255,248,215,0.82)');
+      g.addColorStop(0.45, 'rgba(255,238,180,0.28)');
+      g.addColorStop(1, 'rgba(255,238,180,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(-size * 0.2, 0);
+      ctx.lineTo(0, -len);
+      ctx.lineTo(size * 0.2, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /* ==========================================================
+     5. 许愿爆闪
+     ========================================================== */
+  function spawnBurst(x, y) {
+    var cols = [palette.accent, palette.star, '#ffffff', palette.light[0], palette.light[2]];
+    for (var i = 0; i < 95; i++) {
+      var a = Math.random() * Math.PI * 2;
+      var sp = 40 + Math.random() * 210;
+      bursts.push({
+        x: x,
+        y: y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 40,
+        life: 1,
+        decay: 0.7 + Math.random() * 0.8,
+        size: 2 + Math.random() * 5,
+        color: cols[(Math.random() * cols.length) | 0]
+      });
+    }
+    glowBoost = 0.55;
+  }
+
+  /* ==========================================================
+     6. 主渲染循环
+     ========================================================== */
+  function frame(now) {
+    var dt = (now - lastT) / 1000;
+    if (!(dt > 0)) dt = 0.016;
+    if (dt > 0.05) dt = 0.05;
+    lastT = now;
+    var tSec = now / 1000;
+
+    if (!dragging) rotY += 0.13 * dt;
+    glowBoost = Math.max(0, glowBoost - dt * 2.4);
+
+    /* 背景 */
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    /* 背景星 */
+    for (var si = 0; si < stars.length; si++) {
+      var st = stars[si];
+      var sa = (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(tSec * st.s + st.p))) * st.b * 0.55;
+      ctx.fillStyle = 'rgba(212,240,255,' + sa.toFixed(3) + ')';
+      ctx.fillRect(st.x, st.y, st.r, st.r);
+    }
+
+    /* 投影 */
+    var cyw = Math.cos(rotY), syw = Math.sin(rotY);
+    var cp = Math.cos(pitch), sp = Math.sin(pitch);
+
+    var arr = [];
+    for (var i = 0; i < scenePoints.length; i++) {
+      var p = scenePoints[i];
+      var X = p.x * cyw - p.z * syw;
+      var Z1 = p.x * syw + p.z * cyw;
+      var Y = p.y * cp - Z1 * sp;
+      var Z = p.y * sp + Z1 * cp;
+      var k = FOCAL / (FOCAL + Z);
+      p._x = CX + X * k * SCALE;
+      p._y = CY - Y * k * SCALE;
+      p._z = Z;
+      p._k = k;
+      arr.push(p);
+    }
+    arr.sort(function (a, b) { return b._z - a._z; });
+
+    ctx.globalCompositeOperation = 'lighter';
+
+    for (var j = 0; j < arr.length; j++) {
+      var q = arr[j];
+      var dep = 0.28 + 0.72 * Math.min(1, Math.max(0, (280 - q._z) / 580));
+      var flick;
+      var alpha;
+      var dd;
+      if (q.isLight) {
+        flick = 0.5 + 0.5 * Math.sin(tSec * q.sp + q.tw);
+        alpha = (0.28 + 0.72 * flick) * dep;
+        dd = q.size * q._k * SCALE * 2.9;
+      } else {
+        flick = 0.74 + 0.26 * Math.sin(tSec * q.sp + q.tw);
+        alpha = q.b * dep * flick;
+        dd = q.size * q._k * SCALE * 2.0;
+      }
+      if (dd < 1.3) continue;
+      ctx.globalAlpha = Math.min(1, alpha * (1 + glowBoost));
+      ctx.drawImage(getSprite(q.color), q._x - dd / 2, q._y - dd / 2, dd, dd);
+    }
+
+    /* 树顶星 */
+    var sky = FOCAL / (FOCAL + (TREE_H / 2 + 12) * sp);
+    var starX = CX;
+    var starY = CY - (TREE_H / 2 + 12) * cp * sky * SCALE;
+    drawStar(starX, starY, Math.max(7, 11 * SCALE * 0.72), tSec);
+
+    /* 雪 */
+    var snowList = [];
+    for (var s2 = 0; s2 < snow.length; s2++) {
+      var sn = snow[s2];
+      sn.y -= sn.vy * dt;
+      if (sn.y < -650) {
+        sn.y = 650;
+        sn.x = (Math.random() - 0.5) * 1150;
+        sn.z = (Math.random() - 0.5) * 560;
+      }
+      var wob = Math.sin(tSec * 0.9 + sn.sw) * sn.amp;
+      var sx0 = sn.x + wob;
+      var X2 = sx0 * cyw - sn.z * syw;
+      var Z2 = sx0 * syw + sn.z * cyw;
+      var Y2 = sn.y * cp - Z2 * sp;
+      var Zz = sn.y * sp + Z2 * cp;
+      var k2 = FOCAL / (FOCAL + Zz);
+      snowList.push({
+        x: CX + X2 * k2 * SCALE,
+        y: CY - Y2 * k2 * SCALE,
+        k: k2,
+        size: sn.size,
+        z: Zz
+      });
+    }
+    snowList.sort(function (a, b) { return b.z - a.z; });
+    ctx.globalCompositeOperation = 'lighter';
+    for (var s3 = 0; s3 < snowList.length; s3++) {
+      var sl = snowList[s3];
+      if (sl.x < -30 || sl.x > W + 30 || sl.y < -30 || sl.y > H + 30) continue;
+      var ds = sl.size * sl.k * SCALE * 1.7;
+      var sa2 = 0.10 + 0.30 * (sl.k - 0.75) / 0.5;
+      if (sa2 < 0.06) sa2 = 0.06;
+      if (sa2 > 0.46) sa2 = 0.46;
+      ctx.globalAlpha = sa2;
+      ctx.drawImage(getSprite('#ffffff'), sl.x - ds / 2, sl.y - ds / 2, ds, ds);
+    }
+    ctx.globalAlpha = 1;
+
+    /* 爆闪粒子 */
+    for (var bi = bursts.length - 1; bi >= 0; bi--) {
+      var b = bursts[bi];
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.vy += 55 * dt;
+      var damp = Math.pow(0.94, dt * 60);
+      b.vx *= damp;
+      b.vy *= damp;
+      b.life -= b.decay * dt;
+      if (b.life <= 0) {
+        bursts.splice(bi, 1);
+        continue;
+      }
+      var bd = b.size * (0.4 + b.life * 0.9) * 4;
+      ctx.globalAlpha = Math.max(0, Math.min(1, b.life)) * 0.9;
+      ctx.drawImage(getSprite(b.color), b.x - bd / 2, b.y - bd / 2, bd, bd);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+
+    requestAnimationFrame(frame);
+  }
+
+  /* ==========================================================
+     7. 交互：拖拽 / 点击
+     ========================================================== */
+  cvs.addEventListener('pointerdown', function (e) {
+    dragging = true;
+    dragMove = 0;
+    dragStart = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    lastPtrX = e.clientX;
+    lastPtrY = e.clientY;
+    if (cvs.setPointerCapture) {
+      try { cvs.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    hideHint();
+  });
+
+  cvs.addEventListener('pointermove', function (e) {
+    if (!dragging) return;
+    var dx = e.clientX - lastPtrX;
+    var dy = e.clientY - lastPtrY;
+    lastPtrX = e.clientX;
+    lastPtrY = e.clientY;
+    dragMove += Math.abs(dx) + Math.abs(dy);
+    rotY += dx * 0.0075;
+    pitch = Math.max(-0.55, Math.min(0.38, pitch + dy * 0.003));
+  });
+
+  cvs.addEventListener('pointerup', function (e) {
+    dragging = false;
+    var el = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - dragStart;
+    if (dragMove < 12 && el < 420) spawnBurst(e.clientX, e.clientY);
+  });
+
+  cvs.addEventListener('pointercancel', function () { dragging = false; });
+
+  var hintEl = document.getElementById('hint');
+  var hintHidden = false;
+  function hideHint() {
+    if (hintHidden) return;
+    hintHidden = true;
+    hintEl.classList.add('gone');
+  }
+  setTimeout(hideHint, 4200);
+
+  /* ==========================================================
+     8. 主题切换
+     ========================================================== */
+  var btnTheme = document.getElementById('btnTheme');
+  btnTheme.addEventListener('click', function () {
+    pi = (pi + 1) % PALETTES.length;
+    palette = PALETTES[pi];
+    document.documentElement.style.setProperty('--accent', palette.accent);
+    makeBg();
+    buildTree();
+    buildLights();
+    rebuildAllPoints();
+    glowBoost = 0.35;
+    spawnBurst(CX, CY);
+  });
+
+  /* ==========================================================
+     9. 音乐：Web Audio 合成 Jingle Bells
+     ========================================================== */
+  var btnMusic = document.getElementById('btnMusic');
+  var audioCtx = null;
+  var musicOn = false;
+  var musicTimer = null;
+
+  var MELODY = [
+    [64, 1], [64, 1], [64, 2],
+    [64, 1], [64, 1], [64, 2],
+    [64, 1], [67, 1], [60, 1], [62, 1], [64, 3],
+    [65, 1], [65, 1], [65, 1], [65, 1],
+    [65, 1], [64, 1], [64, 1], [64, 0.5], [64, 0.5],
+    [64, 1], [62, 1], [62, 1], [64, 1],
+    [62, 2], [67, 2]
+  ];
+  var BEAT = 0.26;
+
+  function midiToFreq(m) {
+    return 440 * Math.pow(2, (m - 69) / 12);
+  }
+
+  function playNote(midi, at, dur) {
+    var osc = audioCtx.createOscillator();
+    var gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.value = midiToFreq(midi);
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(0.15, at + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0008, at + dur);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(at);
+    osc.stop(at + dur + 0.06);
+
+    /* 铃铛点缀：高八度短促正弦 */
+    var bell = audioCtx.createOscillator();
+    var bg = audioCtx.createGain();
+    bell.type = 'sine';
+    bell.frequency.value = midiToFreq(midi + 12);
+    bg.gain.setValueAtTime(0, at);
+    bg.gain.linearRampToValueAtTime(0.05, at + 0.01);
+    bg.gain.exponentialRampToValueAtTime(0.0005, at + dur * 0.5);
+    bell.connect(bg);
+    bg.connect(audioCtx.destination);
+    bell.start(at);
+    bell.stop(at + dur * 0.5 + 0.05);
+  }
+
+  function scheduleLoop(startAt) {
+    if (!musicOn) return;
+    var t = startAt;
+    for (var i = 0; i < MELODY.length; i++) {
+      var note = MELODY[i];
+      var dur = note[1] * BEAT;
+      playNote(note[0], t, dur * 0.94);
+      t += dur;
+    }
+    var loopLen = t - startAt;
+    musicTimer = setTimeout(function () {
+      if (!musicOn) return;
+      scheduleLoop(audioCtx.currentTime + 0.03);
+    }, Math.max(200, (loopLen - 0.25) * 1000));
+  }
+
+  function startMusic() {
+    if (!audioCtx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    musicOn = true;
+    btnMusic.classList.add('on');
+    btnMusic.querySelector('span').textContent = '❚❚';
+    scheduleLoop(audioCtx.currentTime + 0.06);
+  }
+
+  function stopMusic() {
+    musicOn = false;
+    btnMusic.classList.remove('on');
+    btnMusic.querySelector('span').textContent = '♪';
+    if (musicTimer) {
+      clearTimeout(musicTimer);
+      musicTimer = null;
+    }
+    if (audioCtx && audioCtx.state === 'running') audioCtx.suspend();
+  }
+
+  btnMusic.addEventListener('click', function () {
+    if (musicOn) stopMusic();
+    else startMusic();
+    hideHint();
+  });
+
+  /* ==========================================================
+     10. 倒计时
+     ========================================================== */
+  var cdEl = document.getElementById('countdown');
+
+  function nextChristmas() {
+    var y = new Date().getFullYear();
+    var d = new Date(y + '-12-25T00:00:00+08:00');
+    var now = new Date();
+    if (now > d) d = new Date((y + 1) + '-12-25T00:00:00+08:00');
+    return d;
+  }
+
+  function updateCountdown() {
+    var now = new Date();
+    var target = nextChristmas();
+    var diff = target - now;
+    if (diff <= 0) {
+      cdEl.textContent = '今天是圣诞 · 圣诞快乐';
+      return;
+    }
+    var days = Math.floor(diff / 86400000);
+    var hours = Math.floor((diff % 86400000) / 3600000);
+    var mins = Math.floor((diff % 3600000) / 60000);
+    var secs = Math.floor((diff % 60000) / 1000);
+    if (days > 0) {
+      cdEl.textContent = '距圣诞还有 ' + days + ' 天 ' + pad(hours) + ' 时 ' + pad(mins) + ' 分 ' + pad(secs) + ' 秒';
+    } else {
+      cdEl.textContent = '距圣诞还有 ' + pad(hours) + ' 时 ' + pad(mins) + ' 分 ' + pad(secs) + ' 秒';
+    }
+  }
+
+  function pad(n) {
+    return n < 10 ? '0' + n : '' + n;
+  }
+
+  /* ==========================================================
+     11. 启动
+     ========================================================== */
+  function init() {
+    resize();
+    buildTree();
+    buildLights();
+    rebuildAllPoints();
+    buildSnow();
+    updateCountdown();
+    setInterval(updateCountdown, 1000);
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener('resize', function () {
+    resize();
+  });
+  window.addEventListener('orientationchange', function () {
+    setTimeout(resize, 240);
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>
